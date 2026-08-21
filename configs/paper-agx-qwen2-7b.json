@@ -1,0 +1,6 @@
+{
+ "3584x3584": {"best": {"start_kb": 20, "jump_cap_kb": 20}},
+ "3584x512": {"best": {"start_kb": 8, "jump_cap_kb": 12}},
+ "3584x18944": {"best": {"start_kb": 8, "jump_cap_kb": 8}},
+ "18944x3584": {"best": {"start_kb": 32, "jump_cap_kb": 32}}
+}

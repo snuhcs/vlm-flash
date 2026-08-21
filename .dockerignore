@@ -1,0 +1,5 @@
+out/
+.git/
+__pycache__/
+*.egg-info/
+build/

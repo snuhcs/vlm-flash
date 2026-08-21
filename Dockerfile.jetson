@@ -1,0 +1,54 @@
+# Measurement environment for NVIDIA Jetson (L4T / JetPack 6, aarch64).
+#
+#   docker build -f Dockerfile.jetson -t vlmflash:jetson .
+#   docker run --rm --runtime nvidia -v "$FLASH_DIR:/flash" \
+#       -v "$PREFLIGHT_STATE:/run/vlmflash/preflight.state:ro" \
+#       -e VLMFLASH_PREFLIGHT_STATE=/run/vlmflash/preflight.state \
+#       vlmflash:jetson scripts/measure_all.sh
+#
+# The native extension is compiled during the build, so a measurement run
+# never pays for it and needs no toolchain at runtime.
+
+FROM dustynv/l4t-pytorch:r36.4.0
+
+# The base image configures an NVIDIA-only extra package index. General Python
+# dependencies come from PyPI, so ignore that global pip configuration here.
+ENV PIP_CONFIG_FILE=/dev/null \
+    PIP_EXTRA_INDEX_URL=""
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        ninja-build \
+        python3-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/vlmflash
+
+# The L4T images pin PIP_INDEX_URL to a Jetson wheel index that carries only
+# Jetson-specific packages, so anything general has to name PyPI explicitly.
+# Project dependencies are declared in pyproject.toml. On aarch64 its markers
+# deliberately leave the image's matching NVIDIA torch *and torchvision*
+# builds in place.
+COPY pyproject.toml README.md ./
+COPY src ./src
+RUN pip3 install --no-cache-dir --index-url https://pypi.org/simple \
+        "setuptools>=64" \
+        pytest \
+    && pip3 install --no-cache-dir --index-url https://pypi.org/simple \
+        --no-build-isolation -e .
+
+# The aarch64 dependency markers leave the CUDA-enabled torch and torchvision
+# in the base image untouched. numpy and model-script dependencies come from
+# the project metadata.
+
+# Docker build lacks the NVIDIA runtime, so force the CUDA-linked extension.
+# Failure here is deliberate: the published image must not silently ship the
+# CPU-only native path.
+ENV VLMFLASH_FORCE_CUDA=1
+RUN python3 -c "from vlmflash._native import native; assert native() is not None, 'native build failed'"
+
+COPY scripts ./scripts
+COPY configs ./configs
+COPY tests ./tests
+
+CMD ["scripts/measure_all.sh"]

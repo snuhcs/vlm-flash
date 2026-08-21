@@ -1,0 +1,5 @@
+{
+ "896x896": {"best": {"start_kb": 8, "jump_cap_kb": 8}},
+ "896x4864": {"best": {"start_kb": 8, "jump_cap_kb": 8}},
+ "4864x896": {"best": {"start_kb": 12, "jump_cap_kb": 16}}
+}
