@@ -75,6 +75,15 @@ def load(path: str) -> dict:
     return doc
 
 
+def order_note(doc: dict) -> str:
+    """Which policies read reordered weights. Older files reordered every one."""
+    if not doc["orders"]:
+        return ""
+    names = sorted({c["policy"] for c in doc["configs"] if c.get("reordered", True)})
+    everything = len(names) == len({c["policy"] for c in doc["configs"]})
+    return ", reordered" if everything else f", {' and '.join(names)} reordered"
+
+
 def latency(c: dict, key: str = "reported") -> float:
     """Read a v4 latency component, retaining v3 result compatibility."""
     parts = c.get("latency_ms")
@@ -166,7 +175,7 @@ def main() -> None:
               f"({measurement['confidence_interval']})")
     print(f"latency table {doc['profile_device'] or doc['profile']}, "
           f"reads {doc['reads']}"
-          f"{', reordered' if doc['orders'] else ''}")
+          f"{order_note(doc)}")
     offload = doc.get("offload", {})
     if offload.get("enabled"):
         print(f"offload {offload['scope']}, {offload['reader_threads']} reader threads, "

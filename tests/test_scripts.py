@@ -13,7 +13,8 @@ from vlmflash import ChunkPolicy, LatencyTable, TopKPolicy, attach, enabled
 SCRIPTS = Path(__file__).parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from _vlm import capturing_masks  # noqa: E402
-from run import sweep_levels  # noqa: E402
+from analyze_gain import order_note  # noqa: E402
+from run import orders_for, sweep_levels  # noqa: E402
 
 
 @pytest.mark.parametrize("policy", [TopKPolicy, ChunkPolicy])
@@ -37,6 +38,36 @@ def test_sweep_adds_a_chunk_level_below_the_lowest_topk_level():
     assert sweep_levels(["topk", "chunk"], [0.1])["chunk"] == [0.0, 0.1]
     assert sweep_levels(["topk", "chunk"], [0.0, 0.2])["chunk"] == [0.0, 0.2]
     assert sweep_levels(["chunk"], [0.3]) == {"chunk": [0.3]}
+
+
+def test_only_chunk_reads_reordered_weights_by_default():
+    """The paper's top-k baseline keeps the original neuron order."""
+    orders = {"layer": torch.arange(4)}
+    assert orders_for("chunk", orders, reorder_topk=False) is orders
+    assert orders_for("topk", orders, reorder_topk=False) is None
+    assert orders_for("topk", orders, reorder_topk=True) is orders
+    assert orders_for("chunk", None, reorder_topk=False) is None
+
+
+def test_analysis_names_the_reordered_policies():
+    def note(orders, **reordered):
+        return order_note({"orders": orders, "configs": [
+            {"policy": p} if r is None else {"policy": p, "reordered": r}
+            for p, r in reordered.items()]})
+    assert note(None, topk=False, chunk=False) == ""
+    assert note("o.npz", topk=False, chunk=True) == ", chunk reordered"
+    assert note("o.npz", topk=True, chunk=True) == ", reordered"
+    assert note("o.npz", topk=None, chunk=None) == ", reordered"  # files without the field
+
+
+@pytest.mark.parametrize("flags,message", [
+    (["--reorder-topk"], "--reorder-topk needs --orders"),
+    (["--orders", "o.npz", "--policy", "topk"], "add --reorder-topk"),
+])
+def test_run_rejects_an_order_that_would_not_be_used(flags, message, tmp_path):
+    got = subprocess.run([sys.executable, str(SCRIPTS / "run.py"), "--output",
+                          str(tmp_path / "r.json"), *flags], capture_output=True, text=True)
+    assert got.returncode != 0 and message in got.stderr
 
 
 def test_import_teal_keeps_the_nearest_row_of_each_layer(tmp_path):

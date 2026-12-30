@@ -18,7 +18,8 @@ Each axis is a separate flag, so one thing changes at a time:
     --sparsity-profile PATH   spread each level over layers as the paper does,
                               from configs/teal-*.json. Uniform without it
     --profile PATH            a table from profile_flash.py, or a bundled name
-    --orders PATH             a hot-cold order from reorder.py
+    --orders PATH             a hot-cold order from reorder.py, for chunk only as in
+                              the paper. --reorder-topk applies it to top-k as well
     --params PATH             per-shape windows from tune_chunk_params.py, or a
                               bundled name
     --offload-dir DIR         put the weights on disk and time the reads
@@ -30,7 +31,8 @@ needs no kernel and no flash. With --offload-dir the weights move to disk and
 the reads are timed, so point it at the drive you mean to measure. The reader
 opens those files with O_DIRECT and falls back to buffered reads elsewhere,
 which would time the page cache instead. The language backbone is not resident
-in that mode, so every forward reads and a sweep moves a lot of data.
+in that mode, so every forward reads and a sweep moves a lot of data. Each
+neuron order has its own dump there, in original/ and reordered/.
 
 This writes results and prints a short summary. analyze_gain.py is what compares
 them, so a slow run on a device and the reading of its numbers stay separate.
@@ -101,6 +103,15 @@ def sweep_levels(policies, sparsity):
     return levels
 
 
+def orders_for(policy, orders, reorder_topk):
+    """The neuron order a policy reads.
+
+    The paper compares chunk selection on reordered weights with top-k on the
+    weights as they come, so top-k is only reordered on request.
+    """
+    return orders if policy != "topk" or reorder_topk else None
+
+
 class _Formatter(argparse.ArgumentDefaultsHelpFormatter,
                  argparse.RawDescriptionHelpFormatter):
     """Keep the module docstring's layout and print every default."""
@@ -108,7 +119,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=_Formatter)
     ap.add_argument("--model", default="llava-hf/llava-onevision-qwen2-7b-ov-hf",
                     help="the 0.5b-ov variant is a 1.8 GB download and a 0.7 GB dump, "
-                         "against 16 GB and 13 GB for this one")
+                         "against 16 GB and 13 GB for this one. --orders needs two dumps")
     ap.add_argument("--video", default=None,
                     help="a video file. Omit for a synthetic clip, or write one with "
                          "make_clip.py")
@@ -126,7 +137,10 @@ def main() -> None:
                     help="layer-wise sparsity, e.g. configs/teal-llava-onevision-7b.json")
     ap.add_argument("--profile", default="orin-agx",
                     help="latency table, a bundled name or a path from profile_flash.py")
-    ap.add_argument("--orders", default=None, help="hot-cold order from reorder.py")
+    ap.add_argument("--orders", default=None,
+                    help="hot-cold order from reorder.py, applied to chunk only")
+    ap.add_argument("--reorder-topk", action="store_true",
+                    help="apply --orders to top-k too. The paper's baseline is not reordered")
     ap.add_argument("--params", default=None,
                     help="per-shape chunk windows, a bundled name or a path from "
                          "tune_chunk_params.py. Follows --profile when that is a bundled name")
@@ -148,6 +162,10 @@ def main() -> None:
 
     if args.repeats < 1:
         raise SystemExit("--repeats must be at least 1")
+    if args.reorder_topk and not args.orders:
+        raise SystemExit("--reorder-topk needs --orders")
+    if args.orders and not args.reorder_topk and "chunk" not in args.policy:
+        raise SystemExit("--orders applies to chunk only; add --reorder-topk to reorder top-k")
 
     for flag, path in (("--sparsity-profile", args.sparsity_profile), ("--orders", args.orders)):
         if path and not os.path.exists(path):
@@ -181,19 +199,21 @@ def main() -> None:
     print(f"latency table {table.meta.get('device', args.profile)}, reads "
           f"{'measured' if args.offload_dir else 'estimated'}"
           f" ({args.offload_scope if args.offload_dir else 'sparse projections'})"
-          f"{', reordered' if orders else ''}")
+          f"{'' if not orders else ', reordered' if args.reorder_topk else ', chunk reordered'}")
 
     make = {"topk": lambda: vlmflash.TopKPolicy(table),
             "chunk": lambda: vlmflash.ChunkPolicy(table, params)}
     configs = []
     for name in args.policy:
+        order = orders_for(name, orders, args.reorder_topk)
         for sparsity, spread in plan[name]:
             handle = vlmflash.attach(model, policy=make[name](),
                                      include=vlmflash.DEFAULT_INCLUDE,
-                                     sparsity=spread, orders=orders)
+                                     sparsity=spread, orders=order)
             if args.offload_dir:
-                # The dump is reused across configurations after the first.
-                vlmflash.offload(handle, args.offload_dir,
+                # Reused across configurations after the first in each order.
+                vlmflash.offload(handle, os.path.join(args.offload_dir,
+                                                      "reordered" if order else "original"),
                                  num_threads=args.offload_threads,
                                  max_read_kb=args.max_read_kb,
                                  full_backbone=args.offload_scope == "full-backbone")
@@ -237,6 +257,7 @@ def main() -> None:
             configs.append({
                 "policy": name,
                 "sparsity": sparsity,
+                "reordered": order is not None,
                 "rows": sum(r.num_selected for r in records) / sum(r.num_rows for r in records),
                 "importance": sum(r.sum_values for r in records) / sum(r.total_values for r in records),
                 # Layer-0 q/k/v share the same pre-attention input for both policies.
