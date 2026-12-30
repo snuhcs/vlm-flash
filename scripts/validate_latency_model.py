@@ -56,7 +56,7 @@ def main() -> None:
     ap.add_argument("--profile", required=True, help="latency-table JSON or bundled name")
     ap.add_argument("--iters", type=int, default=30,
                     help="the paper repeats each latency measurement 30x")
-    ap.add_argument("--threads", type=int, default=6,
+    ap.add_argument("--threads", type=int, default=8,
                     help="reader threads; match the profile and flash run")
     ap.add_argument("--blob-mb", type=int, default=128)
     ap.add_argument("--output", default=None, help="also write the points as JSON")

@@ -55,18 +55,20 @@ This basic call applies 30% sparsity to the default projection set. It omits
 import vlmflash
 
 table = vlmflash.LatencyTable.load("orin-agx")
-policy = vlmflash.ChunkPolicy(table)
+# The paper's candidate windows for each weight shape (Table 2).
+params = vlmflash.load_chunk_params("orin-agx")
+policy = vlmflash.ChunkPolicy(table, params)
 handle = vlmflash.attach(model, policy=policy, sparsity=0.3)
-# Stream the non-vision language-model weights; the vision encoder and KV cache
+# Stream the language-model weights; the vision encoder, LM head and KV cache
 # remain resident.
 vlmflash.offload(handle, "/path/on/flash-device/vlmflash/offloaded")
 
 with torch.no_grad(), vlmflash.enabled(collect=True) as records:
     output = model(**inputs)
 
-# Fraction of projection rows retained across this sparse forward.
+# Fraction of projection rows retained across this forward.
 retained_rows = sum(r.num_selected for r in records) / sum(r.num_rows for r in records)
-# Total measured flash-read time, including non-sparse language-backbone weights.
+# Total measured flash-read time, including the other streamed weights.
 read_ms = handle.read_io_us(records) / 1000
 print(f"retained projection rows: {retained_rows:.1%}")
 print(f"measured flash read time: {read_ms:.2f} ms")
@@ -74,6 +76,31 @@ print(f"measured flash read time: {read_ms:.2f} ms")
 # Optional: restore the original model before using it without VLMFlash.
 # handle.detach()
 ```
+
+Both bundled names, `orin-agx` and `orin-nano`, hold the paper's settings. For
+another device, build a latency table and tune the windows as described in
+[flash-device profiling](scripts/README.md). Without tuned windows,
+`ChunkPolicy(table)` uses one generic setting for every shape. On the AGX that
+takes 26 ms per selection on the largest 7B matrix, against 1.4 ms with the
+paper's window.
+
+### Match the paper's setup
+
+The paper also spreads the sparsity over layers with TEAL profiling and reorders
+neurons offline. `configs/teal-*.json` holds the layer-wise levels for its five
+models, and `scripts/reorder.py` writes the neuron order.
+
+```python
+# `model` is LLaVA-OneVision-7B here.
+handle = vlmflash.attach(
+    model,
+    policy=policy,
+    sparsity=vlmflash.layerwise_sparsity("configs/teal-llava-onevision-7b.json", 0.4),
+    orders=vlmflash.load_orders("out/orders.npz"),
+)
+```
+
+The profile and the order must come from the model you attach to.
 
 ### Configure the attached projections
 
@@ -111,12 +138,14 @@ src/vlmflash/
   policy.py, latency.py    selection and latency table
   linear.py, offload.py    model attachment and flash streaming
   reorder.py               hot-cold reordering
-  profiles/                bundled AGX and Nano tables
+  profiles/, chunk_params/ bundled AGX and Nano tables and windows
 scripts/
   run.py, analyze_gain.py  model run and end-to-end gain analysis
   profile_flash.py         drive latency table construction
   reorder.py               hot-cold calibration
+  import_teal.py           layer-wise sparsity from TEAL output
   preflight.sh, measure_all.sh
+configs/                   layer-wise sparsity and chunk windows
 Dockerfile.jetson          complete Jetson environment
 ```
 

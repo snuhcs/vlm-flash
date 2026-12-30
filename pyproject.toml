@@ -31,7 +31,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-vlmflash = ["profiles/*.json", "csrc/*.cc", "py.typed"]
+vlmflash = ["profiles/*.json", "chunk_params/*.json", "csrc/*.cc", "py.typed"]
 
 # Linux x86_64 uses the CUDA 12.4 wheels. Jetson keeps the NVIDIA-supplied
 # torch and torchvision builds installed for its host Python.

@@ -30,11 +30,11 @@ a latency table. Its input blob must be on the target drive; its output is the
 python3 scripts/profile_flash.py --blob /flash/dummy.dat \
     --output out/table.json \
     --device-name "Jetson Orin Nano" --flash-name "SK Hynix P31" \
-    --threads 6 --blob-mb 128 --step-kb 1 --iters 10 --max-kb 512
+    --threads 8 --blob-mb 128 --step-kb 1 --iters 10 --max-kb 512
 ```
 
-This normally takes 10--20 minutes. Six reader threads are the paper's Fig. 4
-AGX profiling setting and must match the later validation and flash run.
+This normally takes 10--20 minutes. The reader-thread count must match
+the later validation and flash run. The paper's Fig. 4 uses six threads.
 Saturation is the first request size reaching 99% of the observed peak
 throughput. If throughput is still rising near `--max-kb`, profile again with a
 larger limit.
@@ -48,7 +48,7 @@ correlation.
 
 ```bash
 python3 scripts/validate_latency_model.py --blob /flash/dummy.dat \
-    --profile out/table.json --threads 6 --iters 30 \
+    --profile out/table.json --threads 8 --iters 30 \
     --output out/validation.json
 ```
 
@@ -60,19 +60,20 @@ Example output:
 
 ```
 mask                         rows   est_ms  real_ms  ratio
-random d=0.02                2706    42.97    23.64   0.55
-random d=0.50               65519   500.12   313.69   0.63
-chunks 48KB gap 32KB        78624    32.50    34.80   1.07
-chunks 192KB gap 512KB      35712     6.89     6.80   0.99
+random d=0.02                2706    34.42    33.16   0.96
+random d=0.5                65519   426.77   271.53   0.64
+chunks 48KB gap 32KB        78624    30.32    27.39   0.90
+chunks 192KB gap 512KB      35712     7.44     6.85   0.92
 
-Pearson r = 0.9973 (R^2 = 0.9946) over 21 patterns
+Pearson r = 0.9926 (R^2 = 0.9852) over 21 patterns
 ```
 
 ## 3. Tune chunk parameters
 
 `tune_chunk_params.py` searches window settings for the model weight shapes
 under the selection-overhead budget from the paper. It consumes the device's
-latency table and writes a parameter file for `run.py` or `ChunkPolicy`.
+latency table and writes a parameter file for `run.py --params` or
+`load_chunk_params()`.
 
 ```bash
 python3 scripts/tune_chunk_params.py --profile out/table.json \
@@ -81,9 +82,20 @@ python3 scripts/tune_chunk_params.py --profile out/table.json \
 
 Tune the shapes you will run on the same target device: selection overhead
 decides which settings are feasible, and the selected range follows the
-device's measured saturation point. The reproducible benchmark uses the
-included `configs/paper-agx-*.json` files; use a tuned output for a different
-model or parameter study.
+device's measured saturation point. The windows from the paper's Table 2 come
+with the package as `--params orin-agx` and `--params orin-nano`; use a tuned
+output for a different model or parameter study.
+
+## 4. Layer-wise sparsity for another model
+
+`configs/teal-*.json` covers the paper's models. For another one, run
+[TEAL](https://github.com/FasterDecoding/TEAL) profiling and convert its lookup
+directory:
+
+```bash
+python3 scripts/import_teal.py --lookup lookup/my-model/profiled \
+    --model my-model --output configs/teal-my-model.json
+```
 
 ## Run the full device suite
 

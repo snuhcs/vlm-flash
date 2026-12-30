@@ -110,7 +110,7 @@ def append_frames(model, video_tokens, chunk_tokens, device, sparsify=False, pro
 
         The paper's frame-appending stage only needs the updated KV cache.
         Calling the VLM wrapper here also runs ``lm_head`` and, in flash mode,
-        needlessly streams that large matrix once per frame.
+        needlessly multiplies by that large matrix once per frame.
         """
         nonlocal offset
         position = torch.arange(offset, offset + embeds.shape[1], device=device)
@@ -164,6 +164,8 @@ class _Capturing:
 
     def __init__(self, inner, sink):
         self.inner, self.sink = inner, sink
+        # SparseLinear prices a projection left dense with the policy's table.
+        self.table = getattr(inner, "table", None)
 
     def __call__(self, *args, **kwargs):
         selection = self.inner(*args, **kwargs)
@@ -175,7 +177,8 @@ def capturing_masks(model, handle):
     """Context manager that swaps in mask-keeping policies for the duration.
 
     A Record carries statistics rather than the mask itself, so wrap each
-    policy to keep a copy on the way through.
+    policy to keep a copy on the way through. A projection with sparsity 0 never
+    calls its policy, so it leaves no mask here.
     """
     import contextlib
 

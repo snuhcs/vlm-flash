@@ -1,0 +1,18 @@
+{
+ "3584x3584": {"best": {"start_kb": 24, "jump_cap_kb": 36}},
+ "8960x1536": {"best": {"start_kb": 20, "jump_cap_kb": 20}},
+ "896x4864": {"best": {"start_kb": 8, "jump_cap_kb": 8}},
+ "4096x1024": {"best": {"start_kb": 16, "jump_cap_kb": 16}},
+ "3584x18944": {"best": {"start_kb": 8, "jump_cap_kb": 8}},
+ "4096x4096": {"best": {"start_kb": 24, "jump_cap_kb": 24}},
+ "18944x3584": {"best": {"start_kb": 36, "jump_cap_kb": 36}},
+ "1536x1536": {"best": {"start_kb": 16, "jump_cap_kb": 12}},
+ "1536x256": {"best": {"start_kb": 8, "jump_cap_kb": 8}},
+ "896x128": {"best": {"start_kb": 8, "jump_cap_kb": 8}},
+ "14336x4096": {"best": {"start_kb": 40, "jump_cap_kb": 36}},
+ "4864x896": {"best": {"start_kb": 20, "jump_cap_kb": 16}},
+ "3584x512": {"best": {"start_kb": 8, "jump_cap_kb": 12}},
+ "896x896": {"best": {"start_kb": 8, "jump_cap_kb": 8}},
+ "4096x14336": {"best": {"start_kb": 8, "jump_cap_kb": 8}},
+ "1536x8960": {"best": {"start_kb": 8, "jump_cap_kb": 8}}
+}

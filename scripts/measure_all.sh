@@ -12,9 +12,9 @@ BLOB_DIR=${BLOB_DIR:-/data/vlmflash}
 OUT=${OUT:-$BLOB_DIR/results-$(date +%Y%m%d-%H%M%S)}
 DEVICE_NAME=${DEVICE_NAME:-$(uname -m)}
 FLASH_NAME=${FLASH_NAME:-unknown}
-# Each reader-thread count needs its own latency table. Keep the paper's
-# 6-thread setting as the default; pass a list explicitly for device studies.
-THREADS_LIST=${THREADS_LIST:-"6"}
+# Each reader-thread count needs its own latency table. The default
+# matches run.py; pass a list explicitly for device studies.
+THREADS_LIST=${THREADS_LIST:-"8"}
 ITERS=${ITERS:-30}             # the paper repeats each latency measurement 30x
 PROFILE_ITERS=${PROFILE_ITERS:-10}   # the sweep already medians over many points
 COOLDOWN=${COOLDOWN:-10}       # seconds between phases, to bound thermal drift

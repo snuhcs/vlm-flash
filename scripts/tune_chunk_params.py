@@ -10,8 +10,9 @@ stride search more candidates. The pick sits just inside the feasible boundary
 with a margin.
 
 This script follows that. It sweeps (start_kb, jump_cap_kb) over the shapes you
-give it and writes a JSON you can feed to ``ChunkPolicy(params=...)`` per
-module. Run it ON the target device, since the overhead is what decides:
+give it and writes a JSON for ``run.py --params`` or
+``ChunkPolicy(table, load_chunk_params(path))``. Run it ON the target device,
+since the overhead is what decides:
 
     python3 scripts/tune_chunk_params.py --profile out/table.json \\
         --shapes 3584x18944 18944x3584 3584x3584 --output tuned.json

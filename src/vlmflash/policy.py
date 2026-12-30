@@ -15,8 +15,11 @@ is available (see ``impl``).
 
 from __future__ import annotations
 
+import importlib.resources
+import json
 import warnings
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 import numpy as np
@@ -52,6 +55,36 @@ class ChunkParams:
         if end <= self.start_kb:
             raise ValueError(f"end_kb ({end}) must exceed start_kb ({self.start_kb})")
         return self.start_kb, end, step, self.jump_cap_kb
+
+
+def load_chunk_params(name_or_path: str | Path) -> Callable[[int, float], ChunkParams]:
+    """Per-shape windows for :class:`ChunkPolicy`.
+
+    Takes a JSON file from ``scripts/tune_chunk_params.py``, or ``"orin-agx"``
+    or ``"orin-nano"`` for the paper's own windows (Table 2). Those cover every
+    projection shape of the paper's models in 16-bit weights. A shape that is
+    not listed uses the :class:`ChunkParams` default, which on large matrices
+    can take several times the paper's 2 ms selection budget.
+    """
+    path = Path(name_or_path)
+    if not path.exists():
+        root = importlib.resources.files("vlmflash") / "chunk_params"
+        path = root / f"{name_or_path}.json"
+        if not path.is_file():
+            names = sorted(p.name.removesuffix(".json") for p in root.iterdir())
+            raise ValueError(f"no file or bundled chunk parameters {str(name_or_path)!r}; "
+                             f"bundled: {names}")
+    tuned, default = {}, ChunkParams()
+    for key, entry in json.loads(path.read_text()).items():
+        # Keys are "in_features x out_features". A policy is asked for (rows,
+        # row size) instead, where a row spans out_features values.
+        in_features, out_features = (int(v) for v in key.split("x"))
+        best = entry["best"]
+        window = ChunkParams(start_kb=float(best["start_kb"]),
+                             jump_cap_kb=float(best["jump_cap_kb"]))
+        for itemsize in (2, 4):
+            tuned[(in_features, round(out_features * itemsize / 1024, 3))] = window
+    return lambda num_rows, row_size_kb: tuned.get((num_rows, round(row_size_kb, 3)), default)
 
 
 @dataclass(frozen=True, eq=False)
@@ -252,11 +285,10 @@ class ChunkPolicy:
     :func:`select_chunks`.
 
     ``params`` may be one :class:`ChunkParams` for every projection, or a
-    function of ``(num_rows, row_size_kb)`` returning one, which is how the
-    per-shape output of ``scripts/tune_chunk_params.py`` gets applied::
+    function of ``(num_rows, row_size_kb)`` returning one, which is what
+    :func:`load_chunk_params` gives for per-shape windows::
 
-        tuned = {(18944, 7.0): ChunkParams(start_kb=32, jump_cap_kb=32)}
-        policy = ChunkPolicy(table, lambda n, kb: tuned.get((n, kb), ChunkParams()))
+        policy = ChunkPolicy(table, load_chunk_params("orin-agx"))
     """
 
     def __init__(

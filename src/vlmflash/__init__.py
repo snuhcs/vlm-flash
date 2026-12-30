@@ -16,6 +16,7 @@ from .linear import (
     SparseLinear,
     attach,
     enabled,
+    layerwise_sparsity,
     sparsity_map,
 )
 from .offload import offload
@@ -24,6 +25,7 @@ from .policy import (
     ChunkPolicy,
     Selection,
     TopKPolicy,
+    load_chunk_params,
     select_chunks,
     select_topk,
 )
@@ -49,6 +51,8 @@ __all__ = [
     "attach",
     "bundled_profiles",
     "enabled",
+    "layerwise_sparsity",
+    "load_chunk_params",
     "load_orders",
     "offload",
     "save_orders",

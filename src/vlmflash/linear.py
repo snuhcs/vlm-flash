@@ -28,11 +28,13 @@ wrapped module computes exactly like the original ``nn.Linear``.
 
 from __future__ import annotations
 
+import json
 import re
 import warnings
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, Iterable, Protocol
 
 import torch
@@ -100,7 +102,8 @@ def enabled(collect: bool = False):
     The caller decides *when* sparsification applies. The paper enables it
     for multi-token frame forwards and stays dense for text tokens and
     decoding. With ``collect=True``, yields a list that fills with one
-    :class:`Record` per sparsified projection call.
+    :class:`Record` per attached projection call. A projection whose sparsity
+    is 0 reports all of its rows.
 
     The switch is a ``ContextVar``: it applies to the current thread (and
     tasks it spawns), not to forwards running in other threads.
@@ -257,7 +260,11 @@ class SparseLinear(nn.Linear):
 
     def _select(self, x: torch.Tensor, state: _State | None):
         """Importance -> policy -> Selection, or None for the dense path."""
-        if state is None or self.nc_sparsity <= 0.0:
+        if state is None:
+            return None
+        if self.nc_sparsity <= 0.0:
+            if state.collect:
+                self._record_dense(x, state)
             return None
         importance = x.detach().abs().reshape(-1, self.in_features).mean(dim=0).float()
         num_skip = int(self.in_features * self.nc_sparsity)
@@ -285,6 +292,14 @@ class SparseLinear(nn.Linear):
             )
         return sel
 
+    def _record_dense(self, x: torch.Tensor, state: _State) -> None:
+        """Account for a projection that a layer-wise profile leaves dense."""
+        total = float(x.detach().abs().reshape(-1, self.in_features).mean(dim=0).float().sum())
+        table = getattr(self.nc_policy, "table", None)
+        cost = table.read_ms(self.in_features * self.row_size_kb) if table is not None else None
+        state.records.append(Record(self.nc_name, self.in_features, self.in_features,
+                                    total, total, cost))
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         state = _state.get()
         if self.nc_order is not None:
@@ -307,7 +322,7 @@ class SparseLinear(nn.Linear):
         if torch.is_grad_enabled() and w_rows.device.type == "cpu":
             # autograd would hold this view past the next read that moves it.
             w_rows = w_rows.clone()  # [k, out_features]
-        if state is not None and state.collect and state.records and sel is not None:
+        if state is not None and state.collect:
             state.records[-1].io_us = io_us
         y = x_sel @ w_rows.to(x.dtype)
         if self.bias is not None:
@@ -451,6 +466,32 @@ def sparsity_map(
     return out
 
 
+def layerwise_sparsity(path: str | Path, level: float) -> Callable[[str], float]:
+    """Layer-wise sparsity for :func:`attach` from a profile in ``configs/``.
+
+    The paper does not prune every projection equally. TEAL profiling decides
+    how one overall ``level`` is spread over layers and projections, and
+    ``configs/teal-*.json`` holds the result for the paper's models::
+
+        attach(model, policy, sparsity=layerwise_sparsity("configs/teal-....json", 0.4))
+    """
+    doc = json.loads(Path(path).read_text())
+    if level == 0:
+        return lambda name: 0.0
+    levels = {float(k): v for k, v in doc["levels"].items()}
+    if round(level, 4) not in levels:
+        raise ValueError(f"{path} has no level {level}; available: {sorted(levels)}")
+    per_layer, projections = levels[round(level, 4)], doc["projections"]
+
+    def sparsity(name: str) -> float:
+        hit = re.search(r"layers\.(\d+)\.(?:self_attn|mlp)\.(\w+)_proj$", name)
+        if hit is None or int(hit[1]) >= len(per_layer) or hit[2] not in projections:
+            raise ValueError(f"{path} has no entry for {name!r}; is it for another model?")
+        return per_layer[int(hit[1])][projections.index(hit[2])]
+    sparsity.num_layers = len(per_layer)
+    return sparsity
+
+
 def attach(
     model: nn.Module,
     policy: Policy,
@@ -493,6 +534,13 @@ def attach(
         if isinstance(sparsity, dict):
             return sparsity.get(name, 0.0)
         return sparsity
+
+    profiled = getattr(sparsity, "num_layers", None)
+    if profiled is not None:
+        attached = {hit[1] for name, _ in targets if (hit := re.search(r"layers\.(\d+)\.", name))}
+        if len(attached) != profiled:
+            warnings.warn(f"the sparsity profile covers {profiled} layers but {len(attached)} "
+                          "are attached; is it for another model?", stacklevel=2)
 
     if isinstance(sparsity, dict):
         matched = {name for name, _ in targets}

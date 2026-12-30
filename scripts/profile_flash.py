@@ -150,8 +150,8 @@ def main() -> None:
     ap.add_argument("--step-kb", type=int, default=1, help="granularity of the size sweep")
     ap.add_argument("--iters", type=int, default=10)
     ap.add_argument("--warmup", type=int, default=3)
-    ap.add_argument("--threads", type=int, default=6,
-                    help="reader threads; 6 is the paper's AGX setting")
+    ap.add_argument("--threads", type=int, default=8,
+                    help="reader threads; must match the later flash run")
     ap.add_argument("--blob-mb", type=int, default=128)
     ap.add_argument("--no-trim", action="store_true",
                     help="keep sizes past the throughput-saturation point")

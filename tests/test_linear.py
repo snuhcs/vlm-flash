@@ -1,5 +1,8 @@
+import json
 import re
+from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 from torch import nn
@@ -139,6 +142,81 @@ def test_per_module_sparsity_dict(model, x, table):
     sparsified = [r for r in records if r.num_selected < r.num_rows]
     assert [r.module for r in sparsified] == [only]
     assert not torch.equal(out, ref)
+
+
+CONFIGS = Path(__file__).parents[1] / "configs"
+
+
+def test_layerwise_sparsity_applies_each_entry(model, x, table, tmp_path):
+    """One level picks a different sparsity per layer and projection."""
+    names = ["q", "k", "v", "o", "gate", "up", "down"]
+    levels = {"0.40": [[0.1 * i for i in range(7)], [0.05 * i for i in range(7)]]}
+    path = tmp_path / "p.json"
+    path.write_text(json.dumps({"projections": names, "levels": levels}))
+    handle = attach(model, TopKPolicy(table), include=INCLUDE,
+                    sparsity=vlmflash.layerwise_sparsity(path, 0.4))
+    got = {n: model.get_submodule(n).nc_sparsity for n in handle.names}
+    assert got["layers.0.self_attn.q_proj"] == 0.0
+    assert got["layers.0.mlp.down_proj"] == pytest.approx(0.6)
+    assert got["layers.1.mlp.gate_proj"] == pytest.approx(0.2)
+    assert vlmflash.layerwise_sparsity(path, 0)("layers.0.mlp.up_proj") == 0.0
+    handle.detach()
+    longer = tmp_path / "longer.json"
+    longer.write_text(json.dumps({"projections": names, "levels": {"0.40": levels["0.40"] * 2}}))
+    with pytest.warns(UserWarning, match="covers 4 layers but 2"):
+        attach(model, TopKPolicy(table), include=INCLUDE,
+               sparsity=vlmflash.layerwise_sparsity(longer, 0.4))
+    with pytest.raises(ValueError, match="no level"):
+        vlmflash.layerwise_sparsity(path, 0.45)
+    with pytest.raises(ValueError, match="another model"):
+        vlmflash.layerwise_sparsity(path, 0.4)("layers.2.mlp.up_proj")
+
+
+def test_load_orders_reads_the_calibration_script_output(tmp_path):
+    order = torch.randperm(8)
+    np.savez_compressed(tmp_path / "orders.npz", **{"layers.0.mlp.up_proj": order.numpy()})
+    got = vlmflash.load_orders(tmp_path / "orders.npz")
+    assert list(got) == ["layers.0.mlp.up_proj"]
+    assert torch.equal(got["layers.0.mlp.up_proj"], order)
+
+
+@pytest.mark.parametrize("name,layers,rows_cols", [
+    ("llava-onevision-7b", 28, (3584, 512, 18944)),
+    ("llava-onevision-0.5b", 24, (896, 128, 4864)),
+    ("longva-7b", 28, (3584, 512, 18944)),
+    ("vila1.5-8b", 32, (4096, 1024, 14336)),
+    ("nvila-lite-2b", 28, (1536, 256, 8960)),
+])
+def test_teal_profiles_reach_their_level(name, layers, rows_cols):
+    """The levels are byte-weighted, so each layer must average back to them."""
+    doc = json.loads((CONFIGS / f"teal-{name}.json").read_text())
+    h, kv, ff = rows_cols
+    size = dict(q=h * h, k=h * kv, v=h * kv, o=h * h, gate=h * ff, up=h * ff, down=ff * h)
+    for level, table in doc["levels"].items():
+        assert len(table) == layers
+        for row in table:
+            got = sum(s * size[p] for s, p in zip(row, doc["projections"])) / sum(size.values())
+            assert got == pytest.approx(float(level), abs=0.01)
+
+
+@pytest.mark.parametrize("name,layer,expected", [
+    # Paper Fig. 11, at an effective sparsity of 40%.
+    ("llava-onevision-7b", 0, dict(q=0.94, o=0.26, gate=0.35, down=0.48)),
+    ("llava-onevision-7b", 13, dict(q=0.60, o=0.09, gate=0.41, down=0.52)),
+    ("llava-onevision-7b", 27, dict(q=0.86, o=0.13, gate=0.31, down=0.70)),
+    # From the TEAL output. q and o, or gate and up, have equal sizes, so the
+    # weighted average above cannot tell them apart.
+    ("llava-onevision-0.5b", 1, dict(q=0.94, k=0.3, v=0.0, o=0.69, gate=0.32, up=0.32, down=0.43)),
+    ("longva-7b", 1, dict(q=0.86, k=0.6, v=0.3, o=0.34, gate=0.68, up=0.24, down=0.19)),
+    ("vila1.5-8b", 1, dict(q=0.9, k=0.6, v=0.3, o=0.75, gate=0.32, up=0.17, down=0.45)),
+    ("nvila-lite-2b", 1, dict(q=0.95, k=0.6, v=0.0, o=0.0, gate=0.12, up=0.36, down=0.7)),
+])
+def test_teal_profiles_keep_each_projection(name, layer, expected):
+    sparsity = vlmflash.layerwise_sparsity(CONFIGS / f"teal-{name}.json", 0.4)
+    for projection, value in expected.items():
+        block = "self_attn" if projection in "qkvo" else "mlp"
+        got = sparsity(f"model.layers.{layer}.{block}.{projection}_proj")
+        assert got == pytest.approx(value, abs=0.0051), projection
 
 
 def test_detach_restores_exactly(model, x, table):

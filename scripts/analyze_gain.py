@@ -6,10 +6,10 @@
 Prints one row per configuration, then reads the chunk curve at each top-k
 point on a retained-importance axis. Comparing the two policies at the same
 sparsity is not a fair trade, because a chunked mask keeps less importance than
-top-k for the same number of rows. ``importance`` aggregates all sparse calls;
-``first_layer_qkv_importance`` is a local sensitivity proxy measured before
-either policy can affect a later activation. Both are always reported. Neither
-substitutes for accuracy.
+top-k for the same number of rows. ``importance`` aggregates every attached
+projection; ``first_layer_qkv_importance`` is a local sensitivity proxy measured
+before either policy can affect a later activation. The second is skipped for a
+run with a layer-wise sparsity profile. Neither substitutes for accuracy.
 
 When repeated measured samples are present, matched speedups receive a 95% BCa
 bootstrap interval from the recorded samples. The latency model is never
@@ -73,6 +73,15 @@ def load(path: str) -> dict:
     if doc.get("format") not in {"vlmflash-run-v3", "vlmflash-run-v4"}:
         raise SystemExit(f"{path}: not a run.py result file")
     return doc
+
+
+def order_note(doc: dict) -> str:
+    """Which policies read reordered weights. Older files reordered every one."""
+    if not doc["orders"]:
+        return ""
+    names = sorted({c["policy"] for c in doc["configs"] if c.get("reordered", True)})
+    everything = len(names) == len({c["policy"] for c in doc["configs"]})
+    return ", reordered" if everything else f", {' and '.join(names)} reordered"
 
 
 def latency(c: dict, key: str = "reported") -> float:
@@ -166,7 +175,7 @@ def main() -> None:
               f"({measurement['confidence_interval']})")
     print(f"latency table {doc['profile_device'] or doc['profile']}, "
           f"reads {doc['reads']}"
-          f"{', reordered' if doc['orders'] else ''}")
+          f"{order_note(doc)}")
     offload = doc.get("offload", {})
     if offload.get("enabled"):
         print(f"offload {offload['scope']}, {offload['reader_threads']} reader threads, "
@@ -186,6 +195,10 @@ def main() -> None:
         for metric, label in (("importance", "import%"),
                               ("first_layer_qkv_importance",
                                "first-layer qkv import%")):
+            if metric != "importance" and doc.get("sparsity_profile"):
+                print("\nno first-layer comparison: the layer-wise profile sets layer 0 "
+                      "separately,\nso its importance does not follow the sparsity level.")
+                continue
             rows = matched(doc, metric)
             if not rows:
                 print("\nno matched comparison: the chunk curve does not bracket the "

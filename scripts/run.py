@@ -14,10 +14,14 @@ prefill and decoding path.
 Each axis is a separate flag, so one thing changes at a time:
 
     --policy topk chunk       which selection policies to run
-    --sparsity 0.3 0.5 0.7    the levels to sweep, applied uniformly
+    --sparsity 0.3 0.5 0.7    the levels to sweep
+    --sparsity-profile PATH   spread each level over layers as the paper does,
+                              from configs/teal-*.json. Uniform without it
     --profile PATH            a table from profile_flash.py, or a bundled name
-    --orders PATH             a hot-cold order from reorder.py
-    --params PATH             per-shape windows from tune_chunk_params.py
+    --orders PATH             a hot-cold order from reorder.py, for chunk only as in
+                              the paper. --reorder-topk applies it to top-k as well
+    --params PATH             per-shape windows from tune_chunk_params.py, or a
+                              bundled name
     --offload-dir DIR         put the weights on disk and time the reads
     --offload-scope SCOPE     sparse projections, or the whole language backbone
 
@@ -26,8 +30,9 @@ the activations as a mask, and read cost comes from the latency model. That
 needs no kernel and no flash. With --offload-dir the weights move to disk and
 the reads are timed, so point it at the drive you mean to measure. The reader
 opens those files with O_DIRECT and falls back to buffered reads elsewhere,
-which would time the page cache instead. Nothing stays resident in that mode,
-so every forward reads and a sweep moves a lot of data.
+which would time the page cache instead. The language backbone is not resident
+in that mode, so every forward reads and a sweep moves a lot of data. Each
+neuron order has its own dump there, in original/ and reordered/.
 
 This writes results and prints a short summary. analyze_gain.py is what compares
 them, so a slow run on a device and the reading of its numbers stay separate.
@@ -85,37 +90,26 @@ def bca_interval(samples: list[float], draws: int = 10_000) -> list[float] | Non
     return [low, high]
 
 
-def load_params(path: str):
-    """Per-shape chunk windows from tune_chunk_params.py, as a policy callable.
-
-    That file keys on "in_features x out_features". A policy is asked for
-    ``(num_rows, row_size_kb)`` instead, where a row is one input neuron and
-    so spans ``out_features`` values, which is how the key is recovered.
-    """
-    with open(path) as f:
-        doc = json.load(f)
-    tuned, default = {}, vlmflash.ChunkParams()
-    for key, entry in doc.items():
-        in_features, out_features = (int(v) for v in key.split("x"))
-        best = entry["best"]
-        window = vlmflash.ChunkParams(start_kb=float(best["start_kb"]),
-                                      jump_cap_kb=float(best["jump_cap_kb"]))
-        for itemsize in (2, 4):
-            tuned[(in_features, round(out_features * itemsize / 1024, 3))] = window
-    return lambda num_rows, row_size_kb: tuned.get((num_rows, round(row_size_kb, 3)), default)
-
-
 def sweep_levels(policies, sparsity):
     """The levels to run per policy.
 
     Chunk keeps less importance than top-k at a given budget, so its curve
     starts below top-k's. One extra level underneath gives every top-k point
-    something for analyze_gain.py to interpolate between.
+    something for analyze_gain.py to interpolate between. It may be dense.
     """
     levels = {name: list(sparsity) for name in policies}
-    if "chunk" in levels and "topk" in levels and min(sparsity) > 0.05:
+    if "chunk" in levels and "topk" in levels and min(sparsity) > 0:
         levels["chunk"].insert(0, round(max(0.0, min(sparsity) - 0.15), 2))
     return levels
+
+
+def orders_for(policy, orders, reorder_topk):
+    """The neuron order a policy reads.
+
+    The paper compares chunk selection on reordered weights with top-k on the
+    weights as they come, so top-k is only reordered on request.
+    """
+    return orders if policy != "topk" or reorder_topk else None
 
 
 class _Formatter(argparse.ArgumentDefaultsHelpFormatter,
@@ -125,7 +119,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=_Formatter)
     ap.add_argument("--model", default="llava-hf/llava-onevision-qwen2-7b-ov-hf",
                     help="the 0.5b-ov variant is a 1.8 GB download and a 0.7 GB dump, "
-                         "against 16 GB and 13 GB for this one")
+                         "against 16 GB and 13 GB for this one. --orders needs two dumps")
     ap.add_argument("--video", default=None,
                     help="a video file. Omit for a synthetic clip, or write one with "
                          "make_clip.py")
@@ -139,18 +133,24 @@ def main() -> None:
                     help="running both is what lets analyze_gain.py compare them")
     ap.add_argument("--sparsity", type=float, nargs="+", default=[0.3, 0.4, 0.5, 0.6, 0.7],
                     help="the paper sweeps 0 to 0.7 in steps of 0.1")
+    ap.add_argument("--sparsity-profile", default=None,
+                    help="layer-wise sparsity, e.g. configs/teal-llava-onevision-7b.json")
     ap.add_argument("--profile", default="orin-agx",
                     help="latency table, a bundled name or a path from profile_flash.py")
-    ap.add_argument("--orders", default=None, help="hot-cold order from reorder.py")
+    ap.add_argument("--orders", default=None,
+                    help="hot-cold order from reorder.py, applied to chunk only")
+    ap.add_argument("--reorder-topk", action="store_true",
+                    help="apply --orders to top-k too. The paper's baseline is not reordered")
     ap.add_argument("--params", default=None,
-                    help="per-shape chunk windows from tune_chunk_params.py")
+                    help="per-shape chunk windows, a bundled name or a path from "
+                         "tune_chunk_params.py. Follows --profile when that is a bundled name")
     ap.add_argument("--offload-dir", default=None,
                     help="put the weights here and time the reads. Must be on the "
                          "drive you are measuring")
     ap.add_argument("--offload-scope", choices=["full-backbone", "projections"],
                     default="full-backbone", help="with --offload-dir, stream the "
                     "whole language backbone or sparse projections only")
-    ap.add_argument("--offload-threads", type=int, default=6,
+    ap.add_argument("--offload-threads", type=int, default=8,
                     help="reader threads for full-backbone flash offload")
     ap.add_argument("--max-read-kb", type=int, default=768,
                     help="largest physical read request for full-backbone offload")
@@ -162,11 +162,27 @@ def main() -> None:
 
     if args.repeats < 1:
         raise SystemExit("--repeats must be at least 1")
+    if args.reorder_topk and not args.orders:
+        raise SystemExit("--reorder-topk needs --orders")
+    if args.orders and not args.reorder_topk and "chunk" not in args.policy:
+        raise SystemExit("--orders applies to chunk only; add --reorder-topk to reorder top-k")
 
-    for flag, path in (("--params", args.params), ("--orders", args.orders)):
+    for flag, path in (("--sparsity-profile", args.sparsity_profile), ("--orders", args.orders)):
         if path and not os.path.exists(path):
             raise SystemExit(f"{flag} {path} does not exist")
+    if args.params is None and args.profile in vlmflash.bundled_profiles():
+        args.params = args.profile
+    # Resolve every input before the model loads, so a typo fails at once.
     table = vlmflash.LatencyTable.load(args.profile)
+    try:
+        params = (vlmflash.load_chunk_params(args.params) if args.params
+                  else vlmflash.ChunkParams())
+        plan = {name: [(level, vlmflash.layerwise_sparsity(args.sparsity_profile, level)
+                        if args.sparsity_profile else level) for level in levels]
+                for name, levels in sweep_levels(args.policy, args.sparsity).items()}
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    orders = vlmflash.load_orders(args.orders) if args.orders else None
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model, processor = load_model(args.model, device)
@@ -175,11 +191,6 @@ def main() -> None:
     per_frame = video_tokens.shape[0] // len(frames)
     chunk_tokens = per_frame * args.frames_per_chunk
     forwards = -(-video_tokens.shape[0] // chunk_tokens)
-    params = load_params(args.params) if args.params else vlmflash.ChunkParams()
-    orders = None
-    if args.orders:
-        with np.load(args.orders) as z:
-            orders = {k: torch.from_numpy(z[k]) for k in z.files}
 
     print(f"{args.model} on {device}, {len(frames)} frames"
           f"{' (synthetic)' if synthetic else f' from {args.video}'}")
@@ -188,19 +199,21 @@ def main() -> None:
     print(f"latency table {table.meta.get('device', args.profile)}, reads "
           f"{'measured' if args.offload_dir else 'estimated'}"
           f" ({args.offload_scope if args.offload_dir else 'sparse projections'})"
-          f"{', reordered' if orders else ''}")
+          f"{'' if not orders else ', reordered' if args.reorder_topk else ', chunk reordered'}")
 
     make = {"topk": lambda: vlmflash.TopKPolicy(table),
             "chunk": lambda: vlmflash.ChunkPolicy(table, params)}
     configs = []
     for name in args.policy:
-        for sparsity in sweep_levels(args.policy, args.sparsity)[name]:
+        order = orders_for(name, orders, args.reorder_topk)
+        for sparsity, spread in plan[name]:
             handle = vlmflash.attach(model, policy=make[name](),
                                      include=vlmflash.DEFAULT_INCLUDE,
-                                     sparsity=sparsity, orders=orders)
+                                     sparsity=spread, orders=order)
             if args.offload_dir:
-                # The dump is reused across configurations after the first.
-                vlmflash.offload(handle, args.offload_dir,
+                # Reused across configurations after the first in each order.
+                vlmflash.offload(handle, os.path.join(args.offload_dir,
+                                                      "reordered" if order else "original"),
                                  num_threads=args.offload_threads,
                                  max_read_kb=args.max_read_kb,
                                  full_backbone=args.offload_scope == "full-backbone")
@@ -217,7 +230,10 @@ def main() -> None:
                         sparsify=True,
                         after_chunks=lambda: nonprojection_io.__setitem__(0, handle.extra_io_us))
                 if repeat == 0:
-                    records, masks = repeat_records, repeat_masks
+                    dense = {n for n in handle.names if model.get_submodule(n).nc_sparsity == 0}
+                    records = repeat_records
+                    masks = repeat_masks + [torch.ones(r.num_rows, dtype=torch.bool)
+                                            for r in records if r.module in dense]
                 sparse_ms = io_us / 1000 / forwards if args.offload_dir else None
                 common_ms = (nonprojection_io[0] / 1000 / forwards
                              if args.offload_dir else None)
@@ -241,6 +257,7 @@ def main() -> None:
             configs.append({
                 "policy": name,
                 "sparsity": sparsity,
+                "reordered": order is not None,
                 "rows": sum(r.num_selected for r in records) / sum(r.num_rows for r in records),
                 "importance": sum(r.sum_values for r in records) / sum(r.total_values for r in records),
                 # Layer-0 q/k/v share the same pre-attention input for both policies.
@@ -296,6 +313,7 @@ def main() -> None:
         ).hexdigest(),
         "orders": args.orders,
         "params": args.params,
+        "sparsity_profile": args.sparsity_profile,
         "reads": "measured" if args.offload_dir else "estimated",
         "offload": {
             "enabled": bool(args.offload_dir),
