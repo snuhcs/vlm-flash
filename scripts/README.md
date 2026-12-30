@@ -60,12 +60,12 @@ Example output:
 
 ```
 mask                         rows   est_ms  real_ms  ratio
-random d=0.02                2706    42.97    23.64   0.55
-random d=0.50               65519   500.12   313.69   0.63
-chunks 48KB gap 32KB        78624    32.50    34.80   1.07
-chunks 192KB gap 512KB      35712     6.89     6.80   0.99
+random d=0.02                2706    34.42    33.16   0.96
+random d=0.5                65519   426.77   271.53   0.64
+chunks 48KB gap 32KB        78624    30.32    27.39   0.90
+chunks 192KB gap 512KB      35712     7.44     6.85   0.92
 
-Pearson r = 0.9973 (R^2 = 0.9946) over 21 patterns
+Pearson r = 0.9926 (R^2 = 0.9852) over 21 patterns
 ```
 
 ## 3. Tune chunk parameters

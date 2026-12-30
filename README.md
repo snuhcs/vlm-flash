@@ -84,6 +84,24 @@ another device, build a latency table and tune the windows as described in
 takes 26 ms per selection on the largest 7B matrix, against 1.4 ms with the
 paper's window.
 
+### Match the paper's setup
+
+The paper also spreads the sparsity over layers with TEAL profiling and reorders
+neurons offline. `configs/teal-*.json` holds the layer-wise levels for its five
+models, and `scripts/reorder.py` writes the neuron order.
+
+```python
+# `model` is LLaVA-OneVision-7B here.
+handle = vlmflash.attach(
+    model,
+    policy=policy,
+    sparsity=vlmflash.layerwise_sparsity("configs/teal-llava-onevision-7b.json", 0.4),
+    orders=vlmflash.load_orders("out/orders.npz"),
+)
+```
+
+The profile and the order must come from the model you attach to.
+
 ### Configure the attached projections
 
 Replace the `attach()` call above with either of these forms when one sparsity

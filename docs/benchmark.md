@@ -17,10 +17,31 @@ This repository does not include the paper's task-level accuracy harness.
   top 50% by importance during calibration, then places frequently active rows
   adjacent.
 
+## Paper settings
+
+| Paper | Here |
+|---|---|
+| Layer-wise sparsity from TEAL profiling | `--sparsity-profile configs/teal-<model>.json` |
+| Hot-cold reordering, for chunk selection only | `--orders` |
+| Windows per weight shape (Table 2) | `--params orin-agx` or `orin-nano` |
+| Eight reader threads with direct I/O (Fig. 4 uses six) | `--offload-threads 8`, the default |
+| One mask per frame, 30 repeats | the defaults |
+
+`run.py` loads LLaVA-OneVision only. For the other models, use their profiles
+through the library, as in the README.
+
+Absolute latency depends on the drive and the host, so expect it to differ from
+the paper's numbers. It also depends on when the weights were written. On the
+AGX's 990 Pro, averaged over sparsity 0.1 to 0.7, top-k reads took 20-31% less
+time from freshly written files than from the same data written months earlier,
+and chunk reads 6-12% less. `run.py` measures right after it writes the dump, so
+its speedup can come out below the paper's. How long the effect lasts depends on
+the drive.
+
 The end-to-end path creates its inputs, profiles the drive, runs top-k and
 chunk policies, and compares their measured I/O latency. This example uses the
-0.5B checkpoint. The model download is roughly 2 GB and flash mode writes an
-additional weight dump.
+0.5B checkpoint. The model download is roughly 2 GB and flash mode writes two
+weight dumps of 0.7 GB each.
 
 ## Run the benchmark
 
@@ -81,10 +102,13 @@ Use a representative video instead of the synthetic clip for a reported run.
 ### 2. Measure both policies
 
 `run.py` consumes the Step 1 outputs, the model, and the flash directory. It
-writes `out/results.json` and the weight dump under `--offload-dir`.
+writes `out/results.json` and the weight dumps under `--offload-dir`.
 
 - `--offload-dir` enables measured flash reads. It streams the language-model
   backbone; the vision encoder, LM head and runtime KV cache remain resident.
+- `--orders` reorders the weights for chunk selection only. Top-k reads them in the
+  original order, as the paper's baseline does, so there is one dump per order.
+  Add `--reorder-topk` to reorder both.
 - `--sparsity-profile` spreads each sparsity level over layers and projections.
   Without it every projection gets the same level.
 - `--offload-scope full-backbone` is the default. `projections` leaves other
@@ -112,18 +136,13 @@ rerun the latency model. Raw repeat samples and 95% BCa intervals are stored
 alongside the medians.
 
 Example output from a 30-repeat AGX Orin run with a Samsung 990 Pro and an
-8-frame synthetic clip follows. Device profiles and absolute latency vary.
+8-frame synthetic clip follows, measured right after the dumps were written. Device
+profiles and absolute latency vary.
 
 ```
 at equal import%:
- top-k sp  import%  topk ms  chunk ms  speedup (95% BCa)
-     0.70     49.8   633.61    104.80    6.05x [5.94, 6.12]
-     0.50     69.0   669.88    128.90    5.20x [5.12, 5.23]
-     0.30     84.4   551.51    153.58    3.59x [3.57, 3.61]
-
-at equal first-layer qkv import%:
- top-k sp  first-layer qkv import%  topk ms  chunk ms  speedup (95% BCa)
-     0.70                      67.2   633.61    108.40    5.85x [5.74, 5.91]
-     0.50                      80.8   669.88    124.99    5.36x [5.28, 5.40]
-     0.30                      90.4   551.51    153.91    3.58x [3.56, 3.61]
+ top-k sp             import%  topk ms  chunk ms    speedup (95% BCa)
+     0.70                62.8   552.07    107.53   5.13x [5.06, 5.24]
+     0.50                74.9   655.08    129.10   5.07x [4.93, 5.21]
+     0.30                85.5   649.65    152.17   4.27x [4.13, 4.32]
 ```
