@@ -101,6 +101,21 @@ def test_full_backbone_offload_keeps_vision_parameters_resident(tmp_path, table)
     assert "image_newline" in model.state_dict()
 
 
+def test_zero_sparsity_reads_are_counted(tmp_path, table, x):
+    """Layer-wise profiles leave some projections dense; their reads still cost."""
+    model = build()
+    handle = attach(model, ChunkPolicy(table), include=INCLUDE,
+                    sparsity=lambda name: 0.5 if "mlp" in name else 0.0)
+    offload(handle, tmp_path / "w")
+    with enabled(collect=True) as records:
+        model(x)
+    assert len(records) == len(handle.names)
+    dense = [r for r in records if "self_attn" in r.module]
+    assert dense and all(r.num_selected == r.num_rows for r in dense)
+    assert all(r.sum_values == r.total_values and r.est_cost_ms > 0 for r in dense)
+    assert all(r.io_us is not None for r in records)
+
+
 def test_offload_rejects_incompatible_dump(tmp_path, table):
     m1 = build()
     h1 = attach(m1, ChunkPolicy(table), include=INCLUDE)

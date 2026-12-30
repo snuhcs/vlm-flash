@@ -100,7 +100,8 @@ def enabled(collect: bool = False):
     The caller decides *when* sparsification applies. The paper enables it
     for multi-token frame forwards and stays dense for text tokens and
     decoding. With ``collect=True``, yields a list that fills with one
-    :class:`Record` per sparsified projection call.
+    :class:`Record` per attached projection call. A projection whose sparsity
+    is 0 reports all of its rows.
 
     The switch is a ``ContextVar``: it applies to the current thread (and
     tasks it spawns), not to forwards running in other threads.
@@ -257,7 +258,11 @@ class SparseLinear(nn.Linear):
 
     def _select(self, x: torch.Tensor, state: _State | None):
         """Importance -> policy -> Selection, or None for the dense path."""
-        if state is None or self.nc_sparsity <= 0.0:
+        if state is None:
+            return None
+        if self.nc_sparsity <= 0.0:
+            if state.collect:
+                self._record_dense(x, state)
             return None
         importance = x.detach().abs().reshape(-1, self.in_features).mean(dim=0).float()
         num_skip = int(self.in_features * self.nc_sparsity)
@@ -285,6 +290,14 @@ class SparseLinear(nn.Linear):
             )
         return sel
 
+    def _record_dense(self, x: torch.Tensor, state: _State) -> None:
+        """Account for a projection that a layer-wise profile leaves dense."""
+        total = float(x.detach().abs().reshape(-1, self.in_features).mean(dim=0).float().sum())
+        table = getattr(self.nc_policy, "table", None)
+        cost = table.read_ms(self.in_features * self.row_size_kb) if table is not None else None
+        state.records.append(Record(self.nc_name, self.in_features, self.in_features,
+                                    total, total, cost))
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         state = _state.get()
         if self.nc_order is not None:
@@ -307,7 +320,7 @@ class SparseLinear(nn.Linear):
         if torch.is_grad_enabled() and w_rows.device.type == "cpu":
             # autograd would hold this view past the next read that moves it.
             w_rows = w_rows.clone()  # [k, out_features]
-        if state is not None and state.collect and state.records and sel is not None:
+        if state is not None and state.collect:
             state.records[-1].io_us = io_us
         y = x_sel @ w_rows.to(x.dtype)
         if self.bias is not None:

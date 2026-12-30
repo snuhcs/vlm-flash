@@ -217,7 +217,10 @@ def main() -> None:
                         sparsify=True,
                         after_chunks=lambda: nonprojection_io.__setitem__(0, handle.extra_io_us))
                 if repeat == 0:
-                    records, masks = repeat_records, repeat_masks
+                    dense = {n for n in handle.names if model.get_submodule(n).nc_sparsity == 0}
+                    records = repeat_records
+                    masks = repeat_masks + [torch.ones(r.num_rows, dtype=torch.bool)
+                                            for r in records if r.module in dense]
                 sparse_ms = io_us / 1000 / forwards if args.offload_dir else None
                 common_ms = (nonprojection_io[0] / 1000 / forwards
                              if args.offload_dir else None)

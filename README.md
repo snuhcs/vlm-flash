@@ -64,7 +64,7 @@ vlmflash.offload(handle, "/path/on/flash-device/vlmflash/offloaded")
 with torch.no_grad(), vlmflash.enabled(collect=True) as records:
     output = model(**inputs)
 
-# Fraction of projection rows retained across this sparse forward.
+# Fraction of projection rows retained across this forward.
 retained_rows = sum(r.num_selected for r in records) / sum(r.num_rows for r in records)
 # Total measured flash-read time, including non-sparse language-backbone weights.
 read_ms = handle.read_io_us(records) / 1000
