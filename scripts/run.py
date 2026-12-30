@@ -154,7 +154,17 @@ def main() -> None:
             raise SystemExit(f"{flag} {path} does not exist")
     if args.params is None and args.profile in vlmflash.bundled_profiles():
         args.params = args.profile
+    # Resolve every input before the model loads, so a typo fails at once.
     table = vlmflash.LatencyTable.load(args.profile)
+    try:
+        params = (vlmflash.load_chunk_params(args.params) if args.params
+                  else vlmflash.ChunkParams())
+        plan = {name: [(level, vlmflash.layerwise_sparsity(args.sparsity_profile, level)
+                        if args.sparsity_profile else level) for level in levels]
+                for name, levels in sweep_levels(args.policy, args.sparsity).items()}
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+    orders = vlmflash.load_orders(args.orders) if args.orders else None
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model, processor = load_model(args.model, device)
@@ -163,9 +173,6 @@ def main() -> None:
     per_frame = video_tokens.shape[0] // len(frames)
     chunk_tokens = per_frame * args.frames_per_chunk
     forwards = -(-video_tokens.shape[0] // chunk_tokens)
-    params = (vlmflash.load_chunk_params(args.params) if args.params
-              else vlmflash.ChunkParams())
-    orders = vlmflash.load_orders(args.orders) if args.orders else None
 
     print(f"{args.model} on {device}, {len(frames)} frames"
           f"{' (synthetic)' if synthetic else f' from {args.video}'}")
@@ -180,9 +187,7 @@ def main() -> None:
             "chunk": lambda: vlmflash.ChunkPolicy(table, params)}
     configs = []
     for name in args.policy:
-        for sparsity in sweep_levels(args.policy, args.sparsity)[name]:
-            spread = (vlmflash.layerwise_sparsity(args.sparsity_profile, sparsity)
-                      if args.sparsity_profile else sparsity)
+        for sparsity, spread in plan[name]:
             handle = vlmflash.attach(model, policy=make[name](),
                                      include=vlmflash.DEFAULT_INCLUDE,
                                      sparsity=spread, orders=orders)
