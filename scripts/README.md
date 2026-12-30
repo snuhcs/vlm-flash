@@ -86,6 +86,17 @@ device's measured saturation point. The windows from the paper's Table 2 come
 with the package as `--params orin-agx` and `--params orin-nano`; use a tuned
 output for a different model or parameter study.
 
+## 4. Layer-wise sparsity for another model
+
+`configs/teal-*.json` covers the paper's models. For another one, run
+[TEAL](https://github.com/FasterDecoding/TEAL) profiling and convert its lookup
+directory:
+
+```bash
+python3 scripts/import_teal.py --lookup lookup/my-model/profiled \
+    --model my-model --output configs/teal-my-model.json
+```
+
 ## Run the full device suite
 
 `measure_all.sh` profiles, validates, and tunes in sequence, records the

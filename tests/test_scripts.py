@@ -1,4 +1,7 @@
 """The parts of scripts/ that turn records into reported numbers. No model needed."""
+import csv
+import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -34,3 +37,22 @@ def test_sweep_adds_a_chunk_level_below_the_lowest_topk_level():
     assert sweep_levels(["topk", "chunk"], [0.1])["chunk"] == [0.0, 0.1]
     assert sweep_levels(["topk", "chunk"], [0.0, 0.2])["chunk"] == [0.0, 0.2]
     assert sweep_levels(["chunk"], [0.3]) == {"chunk": [0.3]}
+
+
+def test_import_teal_keeps_the_nearest_row_of_each_layer(tmp_path):
+    names = ["q", "k", "v", "o", "gate", "up", "down"]
+    for layer in range(2):
+        with open(tmp_path / f"m_layer_{layer}.csv", "w", newline="") as f:
+            out = csv.writer(f)
+            out.writerow(["effective_sparsity", *names])
+            for step in range(100):
+                out.writerow([step / 100 + 0.001, *(step + layer / 2 + i / 10 for i in range(7))])
+    target = tmp_path / "out.json"
+    run = [sys.executable, str(SCRIPTS / "import_teal.py"), "--lookup", str(tmp_path),
+           "--model", "m", "--output", str(target)]
+    subprocess.run(run, check=True, capture_output=True)
+    doc = json.loads(target.read_text())
+    assert doc["projections"] == names and len(doc["levels"]) == 18
+    assert doc["levels"]["0.40"][1] == pytest.approx([40.5 + i / 10 for i in range(7)])
+    (tmp_path / "m_layer_0.csv").unlink()
+    assert subprocess.run(run, capture_output=True).returncode != 0

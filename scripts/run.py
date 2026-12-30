@@ -14,7 +14,9 @@ prefill and decoding path.
 Each axis is a separate flag, so one thing changes at a time:
 
     --policy topk chunk       which selection policies to run
-    --sparsity 0.3 0.5 0.7    the levels to sweep, applied uniformly
+    --sparsity 0.3 0.5 0.7    the levels to sweep
+    --sparsity-profile PATH   spread each level over layers as the paper does,
+                              from configs/teal-*.json. Uniform without it
     --profile PATH            a table from profile_flash.py, or a bundled name
     --orders PATH             a hot-cold order from reorder.py
     --params PATH             per-shape windows from tune_chunk_params.py, or a
@@ -120,6 +122,8 @@ def main() -> None:
                     help="running both is what lets analyze_gain.py compare them")
     ap.add_argument("--sparsity", type=float, nargs="+", default=[0.3, 0.4, 0.5, 0.6, 0.7],
                     help="the paper sweeps 0 to 0.7 in steps of 0.1")
+    ap.add_argument("--sparsity-profile", default=None,
+                    help="layer-wise sparsity, e.g. configs/teal-llava-onevision-7b.json")
     ap.add_argument("--profile", default="orin-agx",
                     help="latency table, a bundled name or a path from profile_flash.py")
     ap.add_argument("--orders", default=None, help="hot-cold order from reorder.py")
@@ -145,7 +149,7 @@ def main() -> None:
     if args.repeats < 1:
         raise SystemExit("--repeats must be at least 1")
 
-    for flag, path in (("--orders", args.orders),):
+    for flag, path in (("--sparsity-profile", args.sparsity_profile), ("--orders", args.orders)):
         if path and not os.path.exists(path):
             raise SystemExit(f"{flag} {path} does not exist")
     if args.params is None and args.profile in vlmflash.bundled_profiles():
@@ -177,9 +181,11 @@ def main() -> None:
     configs = []
     for name in args.policy:
         for sparsity in sweep_levels(args.policy, args.sparsity)[name]:
+            spread = (vlmflash.layerwise_sparsity(args.sparsity_profile, sparsity)
+                      if args.sparsity_profile else sparsity)
             handle = vlmflash.attach(model, policy=make[name](),
                                      include=vlmflash.DEFAULT_INCLUDE,
-                                     sparsity=sparsity, orders=orders)
+                                     sparsity=spread, orders=orders)
             if args.offload_dir:
                 # The dump is reused across configurations after the first.
                 vlmflash.offload(handle, args.offload_dir,
@@ -281,6 +287,7 @@ def main() -> None:
         ).hexdigest(),
         "orders": args.orders,
         "params": args.params,
+        "sparsity_profile": args.sparsity_profile,
         "reads": "measured" if args.offload_dir else "estimated",
         "offload": {
             "enabled": bool(args.offload_dir),

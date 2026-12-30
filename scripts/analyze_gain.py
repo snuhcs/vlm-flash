@@ -6,10 +6,10 @@
 Prints one row per configuration, then reads the chunk curve at each top-k
 point on a retained-importance axis. Comparing the two policies at the same
 sparsity is not a fair trade, because a chunked mask keeps less importance than
-top-k for the same number of rows. ``importance`` aggregates all sparse calls;
-``first_layer_qkv_importance`` is a local sensitivity proxy measured before
-either policy can affect a later activation. Both are always reported. Neither
-substitutes for accuracy.
+top-k for the same number of rows. ``importance`` aggregates every attached
+projection; ``first_layer_qkv_importance`` is a local sensitivity proxy measured
+before either policy can affect a later activation. The second is skipped for a
+run with a layer-wise sparsity profile. Neither substitutes for accuracy.
 
 When repeated measured samples are present, matched speedups receive a 95% BCa
 bootstrap interval from the recorded samples. The latency model is never
@@ -186,6 +186,10 @@ def main() -> None:
         for metric, label in (("importance", "import%"),
                               ("first_layer_qkv_importance",
                                "first-layer qkv import%")):
+            if metric != "importance" and doc.get("sparsity_profile"):
+                print("\nno first-layer comparison: the layer-wise profile sets layer 0 "
+                      "separately,\nso its importance does not follow the sparsity level.")
+                continue
             rows = matched(doc, metric)
             if not rows:
                 print("\nno matched comparison: the chunk curve does not bracket the "

@@ -28,11 +28,13 @@ wrapped module computes exactly like the original ``nn.Linear``.
 
 from __future__ import annotations
 
+import json
 import re
 import warnings
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, Iterable, Protocol
 
 import torch
@@ -464,6 +466,32 @@ def sparsity_map(
     return out
 
 
+def layerwise_sparsity(path: str | Path, level: float) -> Callable[[str], float]:
+    """Layer-wise sparsity for :func:`attach` from a profile in ``configs/``.
+
+    The paper does not prune every projection equally. TEAL profiling decides
+    how one overall ``level`` is spread over layers and projections, and
+    ``configs/teal-*.json`` holds the result for the paper's models::
+
+        attach(model, policy, sparsity=layerwise_sparsity("configs/teal-....json", 0.4))
+    """
+    doc = json.loads(Path(path).read_text())
+    if level == 0:
+        return lambda name: 0.0
+    levels = {float(k): v for k, v in doc["levels"].items()}
+    if round(level, 4) not in levels:
+        raise ValueError(f"{path} has no level {level}; available: {sorted(levels)}")
+    per_layer, projections = levels[round(level, 4)], doc["projections"]
+
+    def sparsity(name: str) -> float:
+        hit = re.search(r"layers\.(\d+)\.(?:self_attn|mlp)\.(\w+)_proj$", name)
+        if hit is None or int(hit[1]) >= len(per_layer) or hit[2] not in projections:
+            raise ValueError(f"{path} has no entry for {name!r}; is it for another model?")
+        return per_layer[int(hit[1])][projections.index(hit[2])]
+    sparsity.num_layers = len(per_layer)
+    return sparsity
+
+
 def attach(
     model: nn.Module,
     policy: Policy,
@@ -506,6 +534,13 @@ def attach(
         if isinstance(sparsity, dict):
             return sparsity.get(name, 0.0)
         return sparsity
+
+    profiled = getattr(sparsity, "num_layers", None)
+    if profiled is not None:
+        attached = {hit[1] for name, _ in targets if (hit := re.search(r"layers\.(\d+)\.", name))}
+        if len(attached) != profiled:
+            warnings.warn(f"the sparsity profile covers {profiled} layers but {len(attached)} "
+                          "are attached; is it for another model?", stacklevel=2)
 
     if isinstance(sparsity, dict):
         matched = {name for name, _ in targets}

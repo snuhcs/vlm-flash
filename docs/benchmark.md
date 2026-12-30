@@ -40,6 +40,7 @@ python3 scripts/reorder.py --model llava-hf/llava-onevision-qwen2-0.5b-ov-hf \
 # 2. Measure top-k and chunk with the full language backbone on flash.
 python3 scripts/run.py --model llava-hf/llava-onevision-qwen2-0.5b-ov-hf \
     --video out/clip.mp4 --frames 8 --sparsity 0.3 0.5 0.7 \
+    --sparsity-profile configs/teal-llava-onevision-0.5b.json \
     --profile out/table.json --params orin-agx \
     --orders out/orders.npz --offload-dir "$FLASH_DIR/offloaded" \
     --offload-threads 6 --repeats 30 \
@@ -84,6 +85,8 @@ writes `out/results.json` and the weight dump under `--offload-dir`.
 
 - `--offload-dir` enables measured flash reads. It streams the language-model
   backbone; the vision encoder and runtime KV cache remain resident.
+- `--sparsity-profile` spreads each sparsity level over layers and projections.
+  Without it every projection gets the same level.
 - `--offload-scope full-backbone` is the default. `projections` leaves other
   backbone weights resident and is only useful for isolating projection reads.
 - `--policy` defaults to both. The shown sparsities also add chunk points that
@@ -100,7 +103,8 @@ Run `python3 scripts/run.py --help` for optional flags.
 matched total-importance and first-layer q/k/v-importance proxies. Neither is
 accuracy: total importance aggregates retained activation mass across the sparse
 backbone, while first-layer q/k/v uses layer 0 before sparse approximation can
-affect later activations.
+affect later activations. The first-layer comparison needs uniform sparsity and
+is skipped with `--sparsity-profile`, which sets layer 0 separately.
 
 Each configuration records estimated sparse, measured sparse, common-backbone,
 and total latency. The analyzer uses the recorded measured latency; it does not

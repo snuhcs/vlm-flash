@@ -16,6 +16,7 @@ from .linear import (
     SparseLinear,
     attach,
     enabled,
+    layerwise_sparsity,
     sparsity_map,
 )
 from .offload import offload
@@ -50,6 +51,7 @@ __all__ = [
     "attach",
     "bundled_profiles",
     "enabled",
+    "layerwise_sparsity",
     "load_chunk_params",
     "load_orders",
     "offload",

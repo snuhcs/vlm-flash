@@ -125,7 +125,9 @@ scripts/
   run.py, analyze_gain.py  model run and end-to-end gain analysis
   profile_flash.py         drive latency table construction
   reorder.py               hot-cold calibration
+  import_teal.py           layer-wise sparsity from TEAL output
   preflight.sh, measure_all.sh
+configs/                   layer-wise sparsity and chunk windows
 Dockerfile.jetson          complete Jetson environment
 ```
 
