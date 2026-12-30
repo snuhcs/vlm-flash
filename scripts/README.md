@@ -30,11 +30,11 @@ a latency table. Its input blob must be on the target drive; its output is the
 python3 scripts/profile_flash.py --blob /flash/dummy.dat \
     --output out/table.json \
     --device-name "Jetson Orin Nano" --flash-name "SK Hynix P31" \
-    --threads 6 --blob-mb 128 --step-kb 1 --iters 10 --max-kb 512
+    --threads 8 --blob-mb 128 --step-kb 1 --iters 10 --max-kb 512
 ```
 
-This normally takes 10--20 minutes. Six reader threads are the paper's Fig. 4
-AGX profiling setting and must match the later validation and flash run.
+This normally takes 10--20 minutes. The reader-thread count must match
+the later validation and flash run. The paper's Fig. 4 uses six threads.
 Saturation is the first request size reaching 99% of the observed peak
 throughput. If throughput is still rising near `--max-kb`, profile again with a
 larger limit.
@@ -48,7 +48,7 @@ correlation.
 
 ```bash
 python3 scripts/validate_latency_model.py --blob /flash/dummy.dat \
-    --profile out/table.json --threads 6 --iters 30 \
+    --profile out/table.json --threads 8 --iters 30 \
     --output out/validation.json
 ```
 

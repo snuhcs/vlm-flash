@@ -31,7 +31,7 @@ export FLASH_DIR=/path/on/your/flash-device/vlmflash
 
 # 1. Prepare the clip, device-specific latency table, and reorder map.
 python3 scripts/make_clip.py --output out/clip.mp4
-python3 scripts/profile_flash.py --blob "$FLASH_DIR/dummy.dat" --threads 6 \
+python3 scripts/profile_flash.py --blob "$FLASH_DIR/dummy.dat" --threads 8 \
     --blob-mb 128 --step-kb 1 --iters 10 --max-kb 512 \
     --output out/table.json
 python3 scripts/reorder.py --model llava-hf/llava-onevision-qwen2-0.5b-ov-hf \
@@ -43,7 +43,7 @@ python3 scripts/run.py --model llava-hf/llava-onevision-qwen2-0.5b-ov-hf \
     --sparsity-profile configs/teal-llava-onevision-0.5b.json \
     --profile out/table.json --params orin-agx \
     --orders out/orders.npz --offload-dir "$FLASH_DIR/offloaded" \
-    --offload-threads 6 --repeats 30 \
+    --offload-threads 8 --repeats 30 \
     --output out/results.json
 
 # 3. Compare latency at matched retained-importance proxies.

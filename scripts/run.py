@@ -136,7 +136,7 @@ def main() -> None:
     ap.add_argument("--offload-scope", choices=["full-backbone", "projections"],
                     default="full-backbone", help="with --offload-dir, stream the "
                     "whole language backbone or sparse projections only")
-    ap.add_argument("--offload-threads", type=int, default=6,
+    ap.add_argument("--offload-threads", type=int, default=8,
                     help="reader threads for full-backbone flash offload")
     ap.add_argument("--max-read-kb", type=int, default=768,
                     help="largest physical read request for full-backbone offload")
