@@ -25,3 +25,12 @@ def test_dense_projections_keep_their_cost_under_mask_capture(policy):
     assert len(records) == 2 and len(masks) == 1
     assert records[0].est_cost_ms == pytest.approx(table.read_ms(256 * 1.0))
     assert records[1].est_cost_ms > 0
+
+
+def test_sweep_adds_a_chunk_level_below_the_lowest_topk_level():
+    levels = sweep_levels(["topk", "chunk"], [0.3, 0.5])
+    assert levels == {"topk": [0.3, 0.5], "chunk": [0.15, 0.3, 0.5]}
+    # Nothing keeps more importance than a dense read, so low levels are bracketed too.
+    assert sweep_levels(["topk", "chunk"], [0.1])["chunk"] == [0.0, 0.1]
+    assert sweep_levels(["topk", "chunk"], [0.0, 0.2])["chunk"] == [0.0, 0.2]
+    assert sweep_levels(["chunk"], [0.3]) == {"chunk": [0.3]}

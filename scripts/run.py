@@ -110,10 +110,10 @@ def sweep_levels(policies, sparsity):
 
     Chunk keeps less importance than top-k at a given budget, so its curve
     starts below top-k's. One extra level underneath gives every top-k point
-    something for analyze_gain.py to interpolate between.
+    something for analyze_gain.py to interpolate between. It may be dense.
     """
     levels = {name: list(sparsity) for name in policies}
-    if "chunk" in levels and "topk" in levels and min(sparsity) > 0.05:
+    if "chunk" in levels and "topk" in levels and min(sparsity) > 0:
         levels["chunk"].insert(0, round(max(0.0, min(sparsity) - 0.15), 2))
     return levels
 
