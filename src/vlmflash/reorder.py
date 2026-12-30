@@ -26,6 +26,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import numpy as np
 import torch
 from torch import nn
 
@@ -98,8 +99,11 @@ def save_orders(orders: dict[str, torch.Tensor], directory: str | Path) -> None:
 
 
 def load_orders(directory: str | Path) -> dict[str, torch.Tensor]:
-    """Inverse of :func:`save_orders`."""
+    """Orders from :func:`save_orders`, or from the ``.npz`` of ``scripts/reorder.py``."""
     directory = Path(directory)
+    if directory.suffix == ".npz":
+        with np.load(directory) as z:
+            return {k: torch.from_numpy(z[k]) for k in z.files}
     orders = {
         p.name[: -len(".pt")]: torch.load(p, weights_only=True)
         for p in sorted(directory.glob("*.pt"))

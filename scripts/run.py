@@ -176,10 +176,7 @@ def main() -> None:
     chunk_tokens = per_frame * args.frames_per_chunk
     forwards = -(-video_tokens.shape[0] // chunk_tokens)
     params = load_params(args.params) if args.params else vlmflash.ChunkParams()
-    orders = None
-    if args.orders:
-        with np.load(args.orders) as z:
-            orders = {k: torch.from_numpy(z[k]) for k in z.files}
+    orders = vlmflash.load_orders(args.orders) if args.orders else None
 
     print(f"{args.model} on {device}, {len(frames)} frames"
           f"{' (synthetic)' if synthetic else f' from {args.video}'}")

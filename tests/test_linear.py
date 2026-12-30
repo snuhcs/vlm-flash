@@ -1,5 +1,6 @@
 import re
 
+import numpy as np
 import pytest
 import torch
 from torch import nn
@@ -139,6 +140,14 @@ def test_per_module_sparsity_dict(model, x, table):
     sparsified = [r for r in records if r.num_selected < r.num_rows]
     assert [r.module for r in sparsified] == [only]
     assert not torch.equal(out, ref)
+
+
+def test_load_orders_reads_the_calibration_script_output(tmp_path):
+    order = torch.randperm(8)
+    np.savez_compressed(tmp_path / "orders.npz", **{"layers.0.mlp.up_proj": order.numpy()})
+    got = vlmflash.load_orders(tmp_path / "orders.npz")
+    assert list(got) == ["layers.0.mlp.up_proj"]
+    assert torch.equal(got["layers.0.mlp.up_proj"], order)
 
 
 def test_detach_restores_exactly(model, x, table):
