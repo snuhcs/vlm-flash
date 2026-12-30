@@ -84,7 +84,7 @@ Use a representative video instead of the synthetic clip for a reported run.
 writes `out/results.json` and the weight dump under `--offload-dir`.
 
 - `--offload-dir` enables measured flash reads. It streams the language-model
-  backbone; the vision encoder and runtime KV cache remain resident.
+  backbone; the vision encoder, LM head and runtime KV cache remain resident.
 - `--sparsity-profile` spreads each sparsity level over layers and projections.
   Without it every projection gets the same level.
 - `--offload-scope full-backbone` is the default. `projections` leaves other

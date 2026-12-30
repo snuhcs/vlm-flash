@@ -110,7 +110,7 @@ def append_frames(model, video_tokens, chunk_tokens, device, sparsify=False, pro
 
         The paper's frame-appending stage only needs the updated KV cache.
         Calling the VLM wrapper here also runs ``lm_head`` and, in flash mode,
-        needlessly streams that large matrix once per frame.
+        needlessly multiplies by that large matrix once per frame.
         """
         nonlocal offset
         position = torch.arange(offset, offset + embeds.shape[1], device=device)

@@ -41,20 +41,21 @@ _DTYPES = {
 
 # The paper keeps the vision side resident. LLaVA-style checkpoints place the
 # multimodal projector and image separator outside module names containing
-# "vision", so that word alone is not a sufficient boundary.
-_VISION_SIDE_NAMES = ("vision", "multi_modal_projector", "mm_projector", "image_newline")
+# "vision", so that word alone is not a sufficient boundary. The LM head stays
+# in memory as well (Appendix L).
+_RESIDENT_NAMES = ("vision", "multi_modal_projector", "mm_projector", "image_newline", "lm_head")
 
 
-def _is_vision_side_parameter(module_name: str, parameter_name: str) -> bool:
+def _is_resident_parameter(module_name: str, parameter_name: str) -> bool:
     name = f"{module_name}.{parameter_name}".lower()
-    return any(part in name for part in _VISION_SIDE_NAMES)
+    return any(part in name for part in _RESIDENT_NAMES)
 
 
 class _FlashParameters:
     """Temporarily materialize a module's non-sparse Parameters for forward.
 
-    They live on flash between module calls. This covers embeddings, norms,
-    output heads and non-sparsified projections, while :class:`SparseLinear`
+    They live on flash between module calls. This covers embeddings, norms
+    and non-sparsified projections, while :class:`SparseLinear`
     continues to read only its selected weight rows.
     """
 
@@ -128,7 +129,7 @@ def offload(
     The weights are only dropped from memory. By default every language-backbone
     Parameter outside sparse projection weights is also streamed for its
     module's forward. This makes the language-model backbone flash-resident.
-    The vision encoder and the runtime KV cache stay resident. Set
+    The vision encoder, the LM head and the runtime KV cache stay resident. Set
     ``full_backbone=False`` for the former projection-only behavior.
     """
     if not handle.names:
@@ -162,12 +163,16 @@ def offload(
 
     parameter_groups: list[tuple[nn.Module, dict[str, dict]]] = []
     if full_backbone:
+        # A tied embedding is the LM head's own tensor, so it is in memory already.
+        resident = {id(parameter) for module_name, module in handle.model.named_modules()
+                    for parameter_name, parameter in module.named_parameters(recurse=False)
+                    if _is_resident_parameter(module_name, parameter_name)}
         for module_name, module in handle.model.named_modules():
             entries: dict[str, dict] = {}
             for parameter_name, parameter in list(module.named_parameters(recurse=False)):
                 if isinstance(module, SparseLinear) and parameter_name == "weight":
                     continue
-                if _is_vision_side_parameter(module_name, parameter_name):
+                if id(parameter) in resident:
                     continue
                 key = f"{module_name}.__param__.{parameter_name}" if module_name else parameter_name
                 sample = parameter.detach().flatten()[:2048].to(torch.float32).cpu()

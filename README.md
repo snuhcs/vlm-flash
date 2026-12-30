@@ -59,7 +59,7 @@ table = vlmflash.LatencyTable.load("orin-agx")
 params = vlmflash.load_chunk_params("orin-agx")
 policy = vlmflash.ChunkPolicy(table, params)
 handle = vlmflash.attach(model, policy=policy, sparsity=0.3)
-# Stream the non-vision language-model weights; the vision encoder and KV cache
+# Stream the language-model weights; the vision encoder, LM head and KV cache
 # remain resident.
 vlmflash.offload(handle, "/path/on/flash-device/vlmflash/offloaded")
 
@@ -68,7 +68,7 @@ with torch.no_grad(), vlmflash.enabled(collect=True) as records:
 
 # Fraction of projection rows retained across this forward.
 retained_rows = sum(r.num_selected for r in records) / sum(r.num_rows for r in records)
-# Total measured flash-read time, including non-sparse language-backbone weights.
+# Total measured flash-read time, including the other streamed weights.
 read_ms = handle.read_io_us(records) / 1000
 print(f"retained projection rows: {retained_rows:.1%}")
 print(f"measured flash read time: {read_ms:.2f} ms")

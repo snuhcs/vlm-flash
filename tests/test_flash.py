@@ -66,7 +66,7 @@ def test_offload_reuses_existing_dump(tmp_path, table, x):
 
 
 def test_full_backbone_offload_streams_non_projection_parameters(tmp_path, table, x):
-    """The default keeps only the vision side resident, not a decoder head."""
+    """The default streams whatever is not vision side, LM head or KV cache."""
     model = build()
     ref = model(x)
     handle = attach(model, ChunkPolicy(table), include=INCLUDE)
@@ -99,6 +99,27 @@ def test_full_backbone_offload_keeps_vision_parameters_resident(tmp_path, table)
     assert "vision_tower.weight" in model.state_dict()
     assert "multi_modal_projector.weight" in model.state_dict()
     assert "image_newline" in model.state_dict()
+
+
+def test_full_backbone_offload_keeps_lm_head_resident(tmp_path, table):
+    """Paper Appendix L: vision encoder, LM head and KV cache stay in memory."""
+    model = build()
+    model.lm_head = torch.nn.Linear(64, 64, bias=False)
+    handle = attach(model, ChunkPolicy(table), include=INCLUDE)
+    offload(handle, tmp_path / "w")
+    assert "lm_head.weight" in model.state_dict()
+
+
+def test_offload_does_not_stream_an_embedding_tied_to_the_lm_head(tmp_path, table):
+    model = build()
+    model.embed_tokens = torch.nn.Embedding(64, 64)
+    model.lm_head = torch.nn.Linear(64, 64, bias=False)
+    model.lm_head.weight = model.embed_tokens.weight
+    handle = attach(model, ChunkPolicy(table), include=INCLUDE)
+    offload(handle, tmp_path / "w")
+    assert model.embed_tokens.weight is model.lm_head.weight
+    model.embed_tokens(torch.arange(4))
+    assert handle.extra_io_us == 0.0
 
 
 def test_zero_sparsity_reads_are_counted(tmp_path, table, x):

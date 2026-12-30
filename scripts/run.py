@@ -29,8 +29,8 @@ the activations as a mask, and read cost comes from the latency model. That
 needs no kernel and no flash. With --offload-dir the weights move to disk and
 the reads are timed, so point it at the drive you mean to measure. The reader
 opens those files with O_DIRECT and falls back to buffered reads elsewhere,
-which would time the page cache instead. Nothing stays resident in that mode,
-so every forward reads and a sweep moves a lot of data.
+which would time the page cache instead. The language backbone is not resident
+in that mode, so every forward reads and a sweep moves a lot of data.
 
 This writes results and prints a short summary. analyze_gain.py is what compares
 them, so a slow run on a device and the reading of its numbers stay separate.
