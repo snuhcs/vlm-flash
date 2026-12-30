@@ -1,4 +1,6 @@
+import json
 import warnings
+from pathlib import Path
 
 import pytest
 import torch
@@ -7,6 +9,7 @@ from vlmflash import (
     ChunkParams,
     ChunkPolicy,
     LatencyTable,
+    load_chunk_params,
     select_chunks,
     select_topk,
 )
@@ -163,6 +166,48 @@ def test_explicit_short_table_bound_still_raises():
     table = LatencyTable({1: 0.1, 32: 0.2, 64: 0.3})
     with pytest.raises(ValueError, match=r"74 KB \(2 \* row_size_kb\)"):
         select_chunks(torch.rand(32), 8, 37.0, table, ChunkParams(end_kb=65))
+
+
+# Rows, columns, then chunk_sz and jump_cap for the AGX and the Nano, in the paper's order.
+TABLE_2 = """
+3584 3584 20 20 24 36
+8960 1536 16 16 20 20
+896 4864 8 8 8 8
+4096 1024 12 12 16 16
+3584 18944 8 8 8 8
+4096 4096 20 20 24 24
+18944 3584 32 32 36 36
+1536 1536 16 12 16 12
+1536 256 8 8 8 8
+896 128 8 8 8 8
+14336 4096 32 32 40 36
+4864 896 12 16 20 16
+3584 512 8 12 8 12
+896 896 8 8 8 8
+4096 14336 8 8 8 8
+1536 8960 8 8 8 8
+"""
+
+
+def test_bundled_chunk_params_are_table_2():
+    agx, nano = load_chunk_params("orin-agx"), load_chunk_params("orin-nano")
+    for line in TABLE_2.strip().splitlines():
+        rows, cols, *windows = (int(v) for v in line.split())
+        row_kb = cols * 2 / 1024
+        assert agx(rows, row_kb) == ChunkParams(start_kb=windows[0], jump_cap_kb=windows[1])
+        assert nano(rows, row_kb) == ChunkParams(start_kb=windows[2], jump_cap_kb=windows[3])
+    assert agx(123, 7.0) == ChunkParams()  # a shape the paper does not list
+    with pytest.raises(ValueError, match="orin-nano"):
+        load_chunk_params("orin-agz")
+
+
+def test_config_files_agree_with_the_bundled_params():
+    bundled = load_chunk_params("orin-agx")
+    for path in (Path(__file__).parents[1] / "configs").glob("paper-agx-*.json"):
+        from_file = load_chunk_params(path)
+        for key in json.loads(path.read_text()):
+            rows, cols = (int(v) for v in key.split("x"))
+            assert from_file(rows, cols * 2 / 1024) == bundled(rows, cols * 2 / 1024)
 
 
 def test_chunk_policy_rejects_unknown_impl(table):

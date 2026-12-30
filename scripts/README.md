@@ -72,7 +72,8 @@ Pearson r = 0.9973 (R^2 = 0.9946) over 21 patterns
 
 `tune_chunk_params.py` searches window settings for the model weight shapes
 under the selection-overhead budget from the paper. It consumes the device's
-latency table and writes a parameter file for `run.py` or `ChunkPolicy`.
+latency table and writes a parameter file for `run.py --params` or
+`load_chunk_params()`.
 
 ```bash
 python3 scripts/tune_chunk_params.py --profile out/table.json \
@@ -81,9 +82,9 @@ python3 scripts/tune_chunk_params.py --profile out/table.json \
 
 Tune the shapes you will run on the same target device: selection overhead
 decides which settings are feasible, and the selected range follows the
-device's measured saturation point. The reproducible benchmark uses the
-included `configs/paper-agx-*.json` files; use a tuned output for a different
-model or parameter study.
+device's measured saturation point. The windows from the paper's Table 2 come
+with the package as `--params orin-agx` and `--params orin-nano`; use a tuned
+output for a different model or parameter study.
 
 ## Run the full device suite
 

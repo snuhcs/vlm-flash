@@ -24,6 +24,7 @@ from .policy import (
     ChunkPolicy,
     Selection,
     TopKPolicy,
+    load_chunk_params,
     select_chunks,
     select_topk,
 )
@@ -49,6 +50,7 @@ __all__ = [
     "attach",
     "bundled_profiles",
     "enabled",
+    "load_chunk_params",
     "load_orders",
     "offload",
     "save_orders",

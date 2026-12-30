@@ -55,7 +55,9 @@ This basic call applies 30% sparsity to the default projection set. It omits
 import vlmflash
 
 table = vlmflash.LatencyTable.load("orin-agx")
-policy = vlmflash.ChunkPolicy(table)
+# The paper's candidate windows for each weight shape (Table 2).
+params = vlmflash.load_chunk_params("orin-agx")
+policy = vlmflash.ChunkPolicy(table, params)
 handle = vlmflash.attach(model, policy=policy, sparsity=0.3)
 # Stream the non-vision language-model weights; the vision encoder and KV cache
 # remain resident.
@@ -74,6 +76,13 @@ print(f"measured flash read time: {read_ms:.2f} ms")
 # Optional: restore the original model before using it without VLMFlash.
 # handle.detach()
 ```
+
+Both bundled names, `orin-agx` and `orin-nano`, hold the paper's settings. For
+another device, build a latency table and tune the windows as described in
+[flash-device profiling](scripts/README.md). Without tuned windows,
+`ChunkPolicy(table)` uses one generic setting for every shape. On the AGX that
+takes 26 ms per selection on the largest 7B matrix, against 1.4 ms with the
+paper's window.
 
 ### Configure the attached projections
 
@@ -111,7 +120,7 @@ src/vlmflash/
   policy.py, latency.py    selection and latency table
   linear.py, offload.py    model attachment and flash streaming
   reorder.py               hot-cold reordering
-  profiles/                bundled AGX and Nano tables
+  profiles/, chunk_params/ bundled AGX and Nano tables and windows
 scripts/
   run.py, analyze_gain.py  model run and end-to-end gain analysis
   profile_flash.py         drive latency table construction

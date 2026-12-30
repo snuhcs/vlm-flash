@@ -17,7 +17,8 @@ Each axis is a separate flag, so one thing changes at a time:
     --sparsity 0.3 0.5 0.7    the levels to sweep, applied uniformly
     --profile PATH            a table from profile_flash.py, or a bundled name
     --orders PATH             a hot-cold order from reorder.py
-    --params PATH             per-shape windows from tune_chunk_params.py
+    --params PATH             per-shape windows from tune_chunk_params.py, or a
+                              bundled name
     --offload-dir DIR         put the weights on disk and time the reads
     --offload-scope SCOPE     sparse projections, or the whole language backbone
 
@@ -85,26 +86,6 @@ def bca_interval(samples: list[float], draws: int = 10_000) -> list[float] | Non
     return [low, high]
 
 
-def load_params(path: str):
-    """Per-shape chunk windows from tune_chunk_params.py, as a policy callable.
-
-    That file keys on "in_features x out_features". A policy is asked for
-    ``(num_rows, row_size_kb)`` instead, where a row is one input neuron and
-    so spans ``out_features`` values, which is how the key is recovered.
-    """
-    with open(path) as f:
-        doc = json.load(f)
-    tuned, default = {}, vlmflash.ChunkParams()
-    for key, entry in doc.items():
-        in_features, out_features = (int(v) for v in key.split("x"))
-        best = entry["best"]
-        window = vlmflash.ChunkParams(start_kb=float(best["start_kb"]),
-                                      jump_cap_kb=float(best["jump_cap_kb"]))
-        for itemsize in (2, 4):
-            tuned[(in_features, round(out_features * itemsize / 1024, 3))] = window
-    return lambda num_rows, row_size_kb: tuned.get((num_rows, round(row_size_kb, 3)), default)
-
-
 def sweep_levels(policies, sparsity):
     """The levels to run per policy.
 
@@ -143,7 +124,8 @@ def main() -> None:
                     help="latency table, a bundled name or a path from profile_flash.py")
     ap.add_argument("--orders", default=None, help="hot-cold order from reorder.py")
     ap.add_argument("--params", default=None,
-                    help="per-shape chunk windows from tune_chunk_params.py")
+                    help="per-shape chunk windows, a bundled name or a path from "
+                         "tune_chunk_params.py. Follows --profile when that is a bundled name")
     ap.add_argument("--offload-dir", default=None,
                     help="put the weights here and time the reads. Must be on the "
                          "drive you are measuring")
@@ -163,9 +145,11 @@ def main() -> None:
     if args.repeats < 1:
         raise SystemExit("--repeats must be at least 1")
 
-    for flag, path in (("--params", args.params), ("--orders", args.orders)):
+    for flag, path in (("--orders", args.orders),):
         if path and not os.path.exists(path):
             raise SystemExit(f"{flag} {path} does not exist")
+    if args.params is None and args.profile in vlmflash.bundled_profiles():
+        args.params = args.profile
     table = vlmflash.LatencyTable.load(args.profile)
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -175,7 +159,8 @@ def main() -> None:
     per_frame = video_tokens.shape[0] // len(frames)
     chunk_tokens = per_frame * args.frames_per_chunk
     forwards = -(-video_tokens.shape[0] // chunk_tokens)
-    params = load_params(args.params) if args.params else vlmflash.ChunkParams()
+    params = (vlmflash.load_chunk_params(args.params) if args.params
+              else vlmflash.ChunkParams())
     orders = vlmflash.load_orders(args.orders) if args.orders else None
 
     print(f"{args.model} on {device}, {len(frames)} frames"

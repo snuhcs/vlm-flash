@@ -40,7 +40,7 @@ python3 scripts/reorder.py --model llava-hf/llava-onevision-qwen2-0.5b-ov-hf \
 # 2. Measure top-k and chunk with the full language backbone on flash.
 python3 scripts/run.py --model llava-hf/llava-onevision-qwen2-0.5b-ov-hf \
     --video out/clip.mp4 --frames 8 --sparsity 0.3 0.5 0.7 \
-    --profile out/table.json --params configs/paper-agx-qwen2-0.5b.json \
+    --profile out/table.json --params orin-agx \
     --orders out/orders.npz --offload-dir "$FLASH_DIR/offloaded" \
     --offload-threads 6 --repeats 30 \
     --output out/results.json
